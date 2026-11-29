@@ -1,274 +1,163 @@
 # Online Learning API
 
-> RESTful API cho nền tảng học trực tuyến — Express 5 chạy trên Cloudflare Workers, dữ liệu lưu ở Cloudflare D1.
+REST API cho nền tảng học trực tuyến, xây dựng bằng Express 5. Dự án hỗ trợ chạy **Node.js + PostgreSQL** trên máy phát triển và **Cloudflare Workers + D1** trên môi trường edge.
 
-[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=node.js&logoColor=white)](https://nodejs.org)
-[![Express](https://img.shields.io/badge/Express-5-000000?logo=express&logoColor=white)](https://expressjs.com)
-[![Cloudflare](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1-F38020?logo=cloudflare&logoColor=white)](https://www.cloudflare.com/developer-platform/)
-[![Tests](https://img.shields.io/badge/tests-295%20passing-brightgreen)](#kiểm-thử)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Express](https://img.shields.io/badge/Express-5-000000?logo=express)](https://expressjs.com/)
+[![Cloudflare](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1-F38020?logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/)
 
----
+## Tính năng
 
-## 📑 Mục lục
+- Đăng ký, đăng nhập, làm mới phiên và phân quyền người dùng.
+- Quản lý danh mục, khóa học, bài học và đăng ký học.
+- Tạo bài kiểm tra, câu hỏi, chấm điểm và xem kết quả; hỗ trợ sinh nội dung bằng AI.
+- Đánh giá, lưu khóa học, thông báo, yêu cầu trở thành mentor và thống kê.
+- Upload tài liệu, hình ảnh và gửi thông báo đẩy qua Firebase Cloud Messaging.
 
-- [Giới thiệu](#-giới-thiệu)
-- [Kiến trúc](#-kiến-trúc)
-- [Tech stack](#-tech-stack)
-- [Cấu trúc thư mục](#-cấu-trúc-thư-mục)
-- [Bắt đầu nhanh](#-bắt-đầu-nhanh)
-- [Biến môi trường](#-biến-môi-trường)
-- [API](#-api)
-- [Xác thực & phân quyền](#-xác-thực--phân-quyền)
-- [Kiểm thử](#-kiểm-thử)
-- [Triển khai](#-triển-khai)
-- [Quy ước Git](#-quy-ước-git)
-
----
-
-## 🚀 Giới thiệu
-
-Backend cho hệ thống học trực tuyến, cung cấp REST API phục vụ:
-
-| Module | Mô tả |
-| --- | --- |
-| 🔐 **Users** | Tài khoản, vai trò (admin/mentor/user), mentor request |
-| 📚 **Courses** | Khóa học, danh mục, duyệt khóa học |
-| 📖 **Lessons** | Bài học, video (YouTube), tài liệu PDF/slide, tiến độ |
-| 🎓 **Enrollments** | Đăng ký khóa học, theo dõi tiến độ |
-| 📝 **Quizzes** | Bài kiểm tra, câu hỏi (thủ công + AI), chấm điểm |
-| 💬 **Reviews** | Đánh giá khóa học |
-| 🔖 **Bookmarks** | Lưu khóa học yêu thích |
-| 🔔 **Notifications** | Thông báo + push qua Firebase Cloud Messaging |
-| 📊 **App stats** | Thống kê tổng quan |
-
-## 🏗 Kiến trúc
-
-```
-   Mobile app / Swagger UI
-              │
-              ▼
-   ┌─────────────────────────────┐
-   │ Cloudflare Workers          │   Express 5, JWT, API routes
-   │ src/worker.mjs → src/app.js │
-   └──────────────┬──────────────┘
-                  │ binding DB
-                  ▼
-   ┌─────────────────────────────┐
-   │ Cloudflare D1 (SQLite)       │   users, courses, lessons, ...
-   └─────────────────────────────┘
-```
-
-Luồng request: `routes → middleware (auth) → controllers → D1`.
-
-Worker dùng binding `DB` và chuyển placeholder PostgreSQL sang SQLite tại
-[`src/config/db.config.js`](src/config/db.config.js). Chạy API ngoài Cloudflare vẫn có thể dùng
-PostgreSQL cục bộ qua `DATABASE_URL`.
-
-## 🧰 Tech stack
+## Công nghệ
 
 | Thành phần | Công nghệ |
 | --- | --- |
-| Runtime | Cloudflare Workers (`nodejs_compat`) |
-| Web framework | Express 5 |
-| Database | Cloudflare D1 (SQLite) |
-| Xác thực | API tự quản lý (email/password + bcrypt) → JWT ngắn hạn + refresh token |
-| Upload file | Multer (avatar, thumbnail, PDF, slide) |
-| Push notification | Firebase Admin SDK (FCM) — chỉ dùng để gửi thông báo, không dùng cho đăng nhập |
-| AI | OpenAI (sinh câu hỏi quiz) |
-| Tài liệu API | Swagger UI (`/api-docs`) |
-| Kiểm thử | `node --test` |
+| API | Node.js 22+, Express 5 |
+| Cơ sở dữ liệu | PostgreSQL hoặc Cloudflare D1 |
+| Xác thực | JWT, refresh token và bcrypt |
+| AI | OpenAI SDK với provider tương thích OpenAI |
+| Upload | Multer, lưu trong cơ sở dữ liệu hoặc Cloudinary |
+| Tài liệu và kiểm thử | Swagger UI, `node:test` |
 
-## 📁 Cấu trúc thư mục
+## Yêu cầu
 
-```
-src/
-├── app.js                 # Khai báo Express app, mount routes, middleware chung
-├── index.js               # Điểm khởi động local/PostgreSQL
-├── worker.mjs             # Điểm khởi động Cloudflare Workers
-├── config/
-│   ├── db.config.js       # D1 binding trên Worker, PostgreSQL khi chạy local
-│   ├── firebase.config.js # Firebase Admin (đọc key từ env hoặc file)
-│   ├── multer.*.config.js # Cấu hình upload theo từng loại
-│   └── swagger.config.js  # Sinh OpenAPI spec từ JSDoc
-├── middleware/
-│   ├── auth.middleware.js # Xác thực JWT + đối chiếu DB (role, is_active)
-│   └── actor.js           # resolveActorUid — chống giả mạo uid
-├── routes/                # Định nghĩa route theo module
-├── controllers/           # Logic xử lý, chia theo module
-├── services/              # Dịch vụ dùng chung (tìm user, thông báo)
-├── utils/                 # Hàm tiện ích (parse id…)
-└── public/uploads/        # File tĩnh đã upload
+- Node.js phiên bản 22 trở lên và npm.
+- PostgreSQL nếu chạy API bằng Node.js.
+- Tài khoản Cloudflare và Wrangler nếu triển khai Worker.
 
-test/api/                  # Kiểm thử đơn vị (mock DB)
-scripts/                   # Script kiểm thử live, seed, migrate
-```
-
-## ⚡ Bắt đầu nhanh
+Cài dependencies:
 
 ```bash
-# 1. Cài dependencies
-npm install
+npm ci
+```
 
-# 2. Sao chép .dev.vars.example thành .dev.vars và đặt JWT_SECRET cục bộ
-# 3. Khởi động Worker + D1 local
-npm run cf:dev
+## Chạy local với PostgreSQL
 
-# Nếu cần chạy Express trực tiếp với PostgreSQL:
+1. Tạo database PostgreSQL, ví dụ `online_learning_api`.
+2. Sao chép `.env.example` thành `.env`, sau đó cấu hình `DATABASE_URL` và `JWT_SECRET`. Nếu dùng các biến `DB_*` thay cho `DATABASE_URL`, hãy để trống hoặc xóa `DATABASE_URL`.
+3. Khởi tạo schema và chạy server:
+
+```bash
+npm run db:init:pg
 npm run dev
 ```
 
-Server chạy tại `http://localhost:3000`.
+Dùng `npm start` để chạy không có nodemon. Mặc định API ở `http://localhost:3000`; có thể đổi qua `HOST` và `PORT`.
 
-**Production API:** [`https://lms.tranlong291003.workers.dev`](https://lms.tranlong291003.workers.dev). FE đặt URL này làm base URL.
+Tùy chọn, chạy `npm run db:seed:pg` để tạo dữ liệu demo và `npm run db:verify:pg` để kiểm tra database. Chỉ seed vào database dành cho phát triển.
 
-| URL | Mô tả |
-| --- | --- |
-| `http://localhost:3000/health` | Health check |
-| `http://localhost:3000/api-docs` | Swagger UI |
+## Chạy local với Cloudflare Workers và D1
 
-## 🔑 Biến môi trường
-
-### Bắt buộc
-
-| Biến | Mô tả |
-| --- | --- |
-| `JWT_SECRET` | Secret ký JWT, tối thiểu 32 ký tự; dùng `wrangler secret put JWT_SECRET` khi deploy |
-
-### Tùy chọn
-
-| Biến | Mô tả |
-| --- | --- |
-| `DATABASE_URL` | Chỉ cần khi chạy trực tiếp bằng PostgreSQL; Worker dùng binding D1 |
-| `PORT` / `HOST` | Cổng và địa chỉ lắng nghe khi chạy Express trực tiếp |
-| `CORS_ORIGIN` | Giới hạn origin được phép. Bỏ trống = cho phép tất cả |
-| `FIREBASE_SERVICE_ACCOUNT_BASE64` | Nội dung file service account mã hoá base64. **Chỉ cần nếu dùng push notification** (FCM). Không liên quan tới đăng nhập |
-| `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | Sinh câu hỏi và lời giải bằng AI (cổng tương thích API OpenAI, ví dụ 9router) |
-| `YOUTUBE_API_KEY` | Lấy thông tin video bài học |
-| `DEV_API_KEY` + `DEV_API_KEY_UID` / `_ROLE` | Bypass JWT cho môi trường dev. **Tự động tắt khi `NODE_ENV=production`** |
-| `AUTH_SKIP_DB_CHECK` | `true` để bỏ đối chiếu DB khi xác thực (chỉ dùng cho test) |
-
-Worker giới hạn file upload ở **1.5 MiB** để phù hợp giới hạn kích thước một hàng D1. Không commit `.env` hoặc `.dev.vars` — đã có trong `.gitignore`. File `src/firebaseServiceAccountKey.json`
-> cũng bị gitignore; trên server phải nạp qua `FIREBASE_SERVICE_ACCOUNT_BASE64`.
-
-Tạo giá trị base64 cho Firebase:
+1. Sao chép `.dev.vars.example` thành `.dev.vars` và đặt `JWT_SECRET` riêng cho môi trường local.
+2. Khởi tạo schema D1 local, sau đó chạy Worker:
 
 ```bash
-base64 -w0 src/firebaseServiceAccountKey.json
+npm run cf:d1:init:local
+npm run cf:dev
 ```
 
-## 🔌 API
+Dùng địa chỉ Wrangler in ra trong terminal, thường là `http://localhost:8787`. Database D1 local tách biệt với database từ xa. Cấu hình Worker và binding `DB` nằm trong [wrangler.jsonc](wrangler.jsonc).
 
-**64 endpoint**, chia theo tiền tố:
+## Tài liệu API
 
-| Tiền tố | Module |
+| Đường dẫn | Nội dung |
 | --- | --- |
-| `/api/users` | Tài khoản, đăng nhập, vai trò |
-| `/api/courses` | Khóa học |
-| `/api/course-categories` | Danh mục khóa học |
-| `/api/lessons` | Bài học, tiến độ |
-| `/api/enrollments` | Đăng ký khóa học |
-| `/api/quizzes` | Bài kiểm tra |
-| `/api/questions` | Câu hỏi |
-| `/api/quiz-results` | Kết quả & chấm điểm |
-| `/api/reviews` | Đánh giá |
-| `/api/bookmarks` | Bookmark |
-| `/api/notifications` | Thông báo |
-| `/api/mentor-requests` | Yêu cầu làm mentor |
-| `/api/app-stats` | Thống kê |
+| `/health` | Kiểm tra trạng thái server |
+| `/api-docs` | Swagger UI và thử API |
+| `/api-docs.json` | OpenAPI JSON |
 
-Tài liệu đầy đủ (tham số, body, response) có tại **Swagger UI**: `/api-docs`.
+Các nhóm endpoint chính:
 
-## 🔒 Xác thực & phân quyền
-
-**Cách xác thực:** gửi JWT qua header
-
-```
-Authorization: Bearer <token>
-```
-
-**Luồng đăng nhập:** client gửi `POST /api/auth/login` với `{ email, password }`
-→ server trả **access token** (JWT, 15 phút) + **refresh token** (30 ngày, thu hồi được).
-Các request sau dùng `Authorization: Bearer <access_token>`; khi hết hạn thì gọi
-`POST /api/auth/refresh`. Chi tiết: `API_DOCUMENTATION.md` mục 2.
-
-**Vai trò:**
-
-| Vai trò | Quyền |
+| Tiền tố | Chức năng |
 | --- | --- |
-| `user` | Đọc dữ liệu công khai, đăng ký học, làm quiz, review, bookmark |
-| `mentor` | Thêm: tạo/sửa khóa học, bài học, quiz của mình |
-| `admin` | Toàn quyền: quản lý user, duyệt khóa học, duyệt mentor request |
+| `/api/auth` | Đăng ký, đăng nhập, phiên và mật khẩu |
+| `/api/users` | Người dùng |
+| `/api/course-categories`, `/api/courses` | Danh mục và khóa học |
+| `/api/lessons`, `/api/enrollments` | Bài học và đăng ký học |
+| `/api/quizzes`, `/api/questions`, `/api/quiz-results` | Quiz, câu hỏi và kết quả |
+| `/api/reviews`, `/api/bookmarks` | Đánh giá và khóa học đã lưu |
+| `/api/notifications`, `/api/mentor-requests`, `/api/app-stats` | Thông báo, yêu cầu mentor và thống kê |
 
-**Cơ chế bảo vệ:**
+Xem thêm [API_DOCUMENTATION.md](API_DOCUMENTATION.md) và [hướng dẫn tích hợp xác thực Flutter](AUTH_INTEGRATION_FLUTTER.md).
 
-- **Đối chiếu DB mỗi request** — role lấy từ D1, không tin role trong token.
-  Tài khoản bị khoá/xoá sẽ bị từ chối ngay, dù token còn hạn.
-- **`resolveActorUid`** — uid lấy từ token. Chỉ admin được thao tác thay người khác,
-  nên không thể giả mạo uid qua body.
-- **Kiểm tra quyền sở hữu** — mentor chỉ sửa/xoá tài nguyên do mình tạo.
-- **Giới hạn đầu vào** — body JSON tối đa 1 MB; tham số số lượng có ngưỡng chặn.
+## Xác thực
 
-## 🧪 Kiểm thử
+Đăng nhập qua `POST /api/auth/login`, sau đó gửi access token trong header:
 
-```bash
-npm test            # 295 test đơn vị (mock DB), chạy bằng node --test
+```http
+Authorization: Bearer <access_token>
 ```
 
-Kiểm thử trên **server thật** (cần server đang chạy + `PROBE_BASE`):
+Khi access token hết hạn, dùng `POST /api/auth/refresh` để làm mới phiên. Thời hạn mặc định là 15 phút cho access token và 30 ngày cho refresh token; cấu hình chi tiết nằm trong `.env.example`. Tài khoản có các vai trò `user`, `mentor`, `admin`; quyền truy cập còn phụ thuộc quyền sở hữu tài nguyên.
+
+## Biến môi trường
+
+Tham khảo đầy đủ trong [.env.example](.env.example) và [.dev.vars.example](.dev.vars.example). Các giá trị trong file mẫu chỉ là ví dụ, cần thay trước khi sử dụng.
+
+| Biến | Công dụng |
+| --- | --- |
+| `JWT_SECRET` | Khóa ký JWT; dùng giá trị ngẫu nhiên, tối thiểu 32 ký tự. |
+| `DATABASE_URL` hoặc `DB_*` | Kết nối PostgreSQL khi chạy Node.js; Worker sử dụng binding D1. |
+| `PORT`, `HOST`, `CORS_ORIGIN` | Cấu hình server Node.js và origin được phép. |
+| `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | Cấu hình provider AI tương thích OpenAI; cần đủ cả ba để sử dụng tính năng AI. |
+| `YOUTUBE_API_KEY` | Tích hợp thông tin video YouTube. |
+| `FIREBASE_SERVICE_ACCOUNT_JSON`, `FIREBASE_SERVICE_ACCOUNT_BASE64`, `FIREBASE_SERVICE_ACCOUNT_PATH` | Cấu hình Firebase Admin khi dùng thông báo đẩy. |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Lưu file lên Cloudinary nếu được cấu hình. |
+| `DEV_API_KEY`, `DEV_API_KEY_UID`, `DEV_API_KEY_ROLE` | Xác thực hỗ trợ phát triển; bị vô hiệu hóa khi `NODE_ENV=production`. |
+
+AI là tính năng tùy chọn: endpoint tạo câu hỏi bằng AI trả về 503 khi thiếu cấu hình; phần giải thích kết quả có cơ chế dự phòng. Firebase chỉ phục vụ thông báo đẩy, không dùng cho đăng nhập.
+
+Không commit `.env`, `.dev.vars`, khóa Firebase hoặc thông tin bí mật khác. Trên Cloudflare, cấu hình secret bằng `npx wrangler secret put <TEN_BIEN>`; cấu hình các biến không bí mật theo môi trường triển khai.
+
+## Kiểm thử
 
 ```bash
-npm run api:read      # Đọc dữ liệu thật qua 32 endpoint
-npm run api:coverage  # Phủ toàn bộ 64 route
-npm run api:authz     # Kiểm tra phân quyền, token hết hạn, IDOR
-npm run api:write     # E2E ghi dữ liệu đầy đủ vòng đời
-npm run api:leftover  # Kiểm tra dữ liệu rác còn sót
+npm test
 ```
 
-> ⚠️ Các script `api:write`, `api:coverage` **ghi vào database thật** rồi tự dọn dẹp.
-> Luôn chạy `npm run api:leftover` sau để chắc chắn không còn dữ liệu rác.
+Bộ kiểm thử dùng `node:test`, mock cơ sở dữ liệu và các dịch vụ bên ngoài. Ngoài ra, các script `api:read`, `api:authz`, `api:coverage`, `api:write` và `api:leftover` phục vụ kiểm tra server đang chạy; xem `scripts/` để biết cấu hình cần thiết.
 
-## ☁️ Triển khai
+**Lưu ý:** Một số script kiểm thử live có thể tạo, sửa hoặc xóa dữ liệu. Chỉ chạy trên môi trường và database kiểm thử phù hợp; kiểm tra dữ liệu còn sót bằng `npm run api:leftover`.
 
-Worker và binding D1 được khai báo trong [`wrangler.jsonc`](wrangler.jsonc). Sau khi đăng nhập Wrangler:
+## Triển khai Cloudflare
+
+Cấu hình Worker và D1 trong [wrangler.jsonc](wrangler.jsonc), đăng nhập Wrangler và thiết lập các secret cần thiết trước khi triển khai:
 
 ```bash
-npm run cf:d1:apply
+npx wrangler login
+npx wrangler secret put JWT_SECRET
+npm test
 npm run cf:deploy
-npm exec wrangler secret put JWT_SECRET
 ```
 
-Đặt các secret tùy tính năng qua `wrangler secret put AI_API_KEY`,
-`wrangler secret put YOUTUBE_API_KEY` và `wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON`.
-Giữ nguyên `JWT_SECRET` hiện tại để token đang cấp còn hiệu lực; nếu phải tạo secret mới,
-người dùng cần đăng nhập lại. Xem [`DEPLOYMENT.md`](DEPLOYMENT.md) để biết các cấu hình còn lại.
+Với database D1 mới, thiết lập schema phù hợp trước khi đưa vào sử dụng. Không chạy lại `npm run cf:d1:apply` trên database đang có dữ liệu nếu chưa kiểm tra tác động. Xem [DEPLOYMENT.md](DEPLOYMENT.md) để biết thêm cấu hình và lưu ý triển khai.
 
-## 🌿 Quy ước Git
+Worker hiện cấu hình giới hạn upload 1,5 MiB mỗi file. File có thể được lưu trong database hoặc trên Cloudinary tùy cấu hình.
 
-| Nhánh | Mục đích |
-| --- | --- |
-| `develop` | Phát triển chính — nơi sửa và kiểm thử |
-| `production` | Cloudflare Worker `lms` |
-| `main` | Bản phát hành (đồng bộ với `production`) |
+## Cấu trúc dự án
 
-**Luồng làm việc:** sửa trên `develop` → kiểm thử → merge `develop` → `production` → deploy.
-
-**Commit message** (Conventional Commits):
-
-```
-<type>(<scope>): <mô tả ngắn>
-
-- chi tiết 1
-- chi tiết 2
+```text
+src/
+  app.js              Express app, middleware và các route
+  index.js            Điểm khởi động Node.js
+  worker.mjs          Điểm khởi động Cloudflare Worker
+  config/             Cấu hình database, AI, xác thực và Swagger
+  routes/             Các nhóm API
+  controllers/        Xử lý request theo tính năng
+  middleware/         Xác thực và phân quyền
+  services/           Logic dùng chung và lưu trữ file
+  utils/              Các hàm tiện ích
+cloudflare/           Schema D1
+scripts/              Script database và kiểm thử live
+test/                 Kiểm thử tự động
 ```
 
-`type`: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`, `style`, `ci`.
+## Tác giả và giấy phép
 
----
-
-## 👨‍💻 Tác giả
-
-**Tranlong291003** — [github.com/Tranlong291003](https://github.com/Tranlong291003)
-
-## 📄 License
-
-[ISC](LICENSE) © 2026
+[Tranlong291003](https://github.com/Tranlong291003) · ISC
