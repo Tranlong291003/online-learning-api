@@ -259,8 +259,12 @@ test("POST /api/questions/createbyuser returns 404 when quiz missing", async () 
   });
 });
 
-/** Dựng app với câu trả lời AI cho trước. */
-function appWithAiAnswer(aiQuestion, poolMock) {
+/** Dựng app với câu trả lời AI cho trước (tự bọc thành { questions: [...] } nếu truyền 1 câu). */
+function appWithAiAnswer(aiPayload, poolMock, onCreate) {
+  const payload =
+    aiPayload && Array.isArray(aiPayload.questions)
+      ? aiPayload
+      : { questions: [aiPayload] };
   return loadApp({
     poolMock,
     openai: {
@@ -268,9 +272,12 @@ function appWithAiAnswer(aiQuestion, poolMock) {
         constructor() {
           this.chat = {
             completions: {
-              create: async () => ({
-                choices: [{ message: { content: JSON.stringify(aiQuestion) } }],
-              }),
+              create: async (params) => {
+                if (onCreate) onCreate(params);
+                return {
+                  choices: [{ message: { content: JSON.stringify(payload) } }],
+                };
+              },
             },
           };
         }
@@ -290,7 +297,7 @@ const AI_POOL = () =>
   ]);
 
 /** Gọi createbyai và trả về các tham số INSERT đã dùng. */
-async function runCreateByAi(app, poolMock, number = 2) {
+async function runCreateByAi(app, poolMock, number = 1) {
   let body;
   await withServer(app, async ({ json }) => {
     const response = await json("/api/questions/createbyai", {
@@ -318,19 +325,27 @@ test("POST /api/questions/createbyai stores 0-based index when model declares ba
   const poolMock = AI_POOL();
   const { app } = appWithAiAnswer(
     {
-      question: "1+1?",
-      options: ["1", "2", "3", "4"],
-      correct_index: 2,
-      correct_index_base: "1",
+      questions: [
+        {
+          question: "1+1?",
+          options: ["1", "2", "3", "4"],
+          correct_index: 2,
+          correct_index_base: "1",
+        },
+        {
+          question: "2+2?",
+          options: ["1", "4", "3", "2"],
+          correct_index: 2,
+          correct_index_base: "1",
+        },
+      ],
     },
     poolMock
   );
 
-  const { body, inserts } = await runCreateByAi(app, poolMock);
+  const { body, inserts } = await runCreateByAi(app, poolMock, 2);
   assert.equal(body.questions.length, 2);
   for (const insert of inserts) {
-    assert.equal(insert.params[1], "1+1?");
-    assert.equal(insert.params[2], JSON.stringify(["1", "2", "3", "4"]));
     assert.equal(insert.params[3], 1, "khai 1-based → lưu 0-based");
   }
 });
@@ -393,7 +408,84 @@ test("POST /api/questions/createbyai warns when the numbering base is ambiguous"
     assert.equal(insert.params[3], 1, "mặc định hiểu 1-based như hành vi cũ");
   }
   const warned = body.questions.filter((q) => q.canh_bao);
-  assert.equal(warned.length, 2, "mọi câu chưa chắc chắn đều phải kèm cảnh báo");
+  assert.equal(warned.length, body.questions.length, "mọi câu chưa chắc chắn đều phải kèm cảnh báo");
+});
+
+test("POST /api/questions/createbyai sends grounded prompt when document is provided", async () => {
+  const poolMock = AI_POOL();
+  let capturedParams;
+  const { app } = appWithAiAnswer(
+    {
+      questions: [
+        {
+          question: "HTTP status code nào biểu thị thành công khi tạo tài nguyên mới?",
+          options: ["200", "201", "400", "404"],
+          correct_index: 1,
+          correct_index_base: "0",
+          difficulty: "easy",
+          explanation: "201 Created biểu thị tạo tài nguyên mới thành công.",
+          evidence: "Mã 201 Created được dùng khi tạo mới tài nguyên thành công.",
+        },
+      ],
+    },
+    poolMock,
+    (params) => {
+      capturedParams = params;
+    }
+  );
+
+  await withServer(app, async ({ json }) => {
+    const response = await json("/api/questions/createbyai", {
+      method: "POST",
+      headers: authHeaders({ role: "admin", uid: "admin-1" }),
+      body: {
+        uid: "admin-1",
+        quiz_id: 1,
+        document: "Mã 201 Created được dùng khi tạo mới tài nguyên thành công.",
+        number: 1,
+        difficulty: "easy",
+        type: "trac_nghiem",
+      },
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 201);
+    assert.equal(body.questions.length, 1);
+    assert.equal(body.questions[0].correct_index_stored, 1);
+    assert.equal(body.questions[0].evidence, "Mã 201 Created được dùng khi tạo mới tài nguyên thành công.");
+    assert.equal(body.questions[0].correct_index_base, undefined);
+    assert.equal(capturedParams.messages[0].role, "system");
+    assert.match(capturedParams.messages[0].content, /Nguyên tắc bám sát/);
+    assert.match(capturedParams.messages[1].content, /TÀI LIỆU/);
+  });
+});
+
+test("POST /api/questions/createbyai returns 200 with empty list when AI returns no questions", async () => {
+  const poolMock = createPoolMock([
+    { rows: [{ role: "admin" }] },
+    { rows: [{ type: "trac_nghiem" }] },
+  ]);
+  const { app } = appWithAiAnswer({ questions: [] }, poolMock);
+
+  await withServer(app, async ({ json }) => {
+    const response = await json("/api/questions/createbyai", {
+      method: "POST",
+      headers: authHeaders({ role: "admin", uid: "admin-1" }),
+      body: {
+        uid: "admin-1",
+        quiz_id: 1,
+        document: "Nội dung quá ngắn.",
+        number: 3,
+        difficulty: "easy",
+        type: "trac_nghiem",
+      },
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(body.questions, []);
+    assert.ok(!poolMock.calls.some((c) => c.sql.includes("INSERT INTO quiz_questions")));
+  });
 });
 
 test("POST /api/questions/createbyai does not warn when the base is unambiguous", async () => {

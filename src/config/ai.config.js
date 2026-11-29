@@ -1,18 +1,13 @@
 /**
  * Cấu hình dịch vụ AI (sinh câu hỏi, sinh lời giải).
  *
- * Trước đây mã gọi thẳng OpenAI với `model: "gpt-3.5-turbo"` viết cứng trong
- * từng controller, và chỉ đọc `OPENAI_API_KEY`. Muốn đổi sang nhà cung cấp khác
- * phải sửa nhiều nơi, và tên model cũng nằm rải rác.
- *
- * Ở đây gom về một chỗ. Dịch vụ AI hiện dùng là 9router — một cổng tương thích
- * API OpenAI, chạy trên máy nội bộ, nên chỉ cần đổi `baseURL` và tên model là
- * xong; phần còn lại của SDK giữ nguyên.
+ * Dùng OpenAI SDK trỏ tới cổng tương thích OpenAI (mặc định cấu hình cho
+ * DeepSeek API: `https://api.deepseek.com/v1`, model `deepseek-flash` / DeepSeek-V4.1-Flash).
  *
  * Biến môi trường:
- *   AI_BASE_URL    Gốc API, ví dụ http://localhost:20128/v1  (bắt buộc)
- *   AI_API_KEY     Khoá truy cập                                (bắt buộc)
- *   AI_MODEL       Tên model, ví dụ ag/gemini-3.8-flash         (bắt buộc)
+ *   AI_BASE_URL    Gốc API, ví dụ https://api.deepseek.com/v1  (bắt buộc)
+ *   AI_API_KEY     Khoá truy cập DeepSeek / AI provider         (bắt buộc)
+ *   AI_MODEL       Tên model, ví dụ deepseek-flash              (bắt buộc)
  *
  * Không có giá trị mặc định cho model: mỗi cổng đặt tên model một khác, đoán sai
  * sẽ hỏng lúc chạy chứ không hỏng lúc khởi động. Thiếu cấu hình thì endpoint AI
@@ -76,20 +71,28 @@ function getAiClient(options = {}) {
  *
  * @param {object} params
  * @param {string} params.prompt Nội dung yêu cầu.
+ * @param {string} [params.systemPrompt] Hướng dẫn hệ thống (role: system).
  * @param {number} [params.temperature]
  * @param {number} [params.maxTokens]
  * @param {number} [params.timeout] Thời gian chờ, mili giây.
  * @param {AbortSignal} [params.signal]
  * @returns {Promise<string|null>} Nội dung trả về, hoặc null nếu chưa cấu hình.
  */
-async function askAi({ prompt, temperature = 0.7, maxTokens = 700, timeout, signal }) {
+async function askAi({ prompt, systemPrompt, temperature = 0.7, maxTokens = 700, timeout, signal }) {
   const client = getAiClient(timeout ? { timeout, maxRetries: 0 } : {});
   if (!client) return null;
+
+  const messages = systemPrompt
+    ? [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: prompt },
+      ]
+    : [{ role: "user", content: prompt }];
 
   const response = await client.chat.completions.create(
     {
       model: AI_MODEL,
-      messages: [{ role: "user", content: prompt }],
+      messages,
       temperature,
       max_tokens: maxTokens,
       stream: false,

@@ -242,14 +242,6 @@ npm exec wrangler secret put JWT_SECRET
 Giữ nguyên `JWT_SECRET` hiện tại để token đang cấp còn hiệu lực; nếu phải tạo secret mới,
 người dùng cần đăng nhập lại. Xem [`DEPLOYMENT.md`](DEPLOYMENT.md) để biết các cấu hình còn lại.
 
-### Docker
-
-```bash
-npm run docker:up     # Khởi động API + PostgreSQL
-npm run docker:down
-npm run docker:logs
-```
-
 ## 🌿 Quy ước Git
 
 | Nhánh | Mục đích |

@@ -4,7 +4,6 @@ node_modules/
 # Dùng .env* rồi mở ngoại lệ cho các file mẫu không có giá trị thật.
 .env*
 !.env.example
-!.env.docker.example
 .dev.vars*
 !.dev.vars.example
 src/firebaseServiceAccountKey.json

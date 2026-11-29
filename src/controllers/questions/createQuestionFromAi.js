@@ -8,17 +8,194 @@ const {
   notConfiguredMessage,
 } = require("../../config/ai.config");
 
+const ALLOWED_DIFFICULTIES = ["easy", "medium", "hard"];
+const MAX_AI_QUESTIONS = 20;
+
+/**
+ * Xây dựng system prompt và user prompt cho tác vụ sinh câu hỏi.
+ *
+ * Khi có `document` (tài liệu nguồn), áp dụng đầy đủ bộ nguyên tắc bám sát
+ * tài liệu và bắt buộc trích `evidence` nguyên văn. Khi chỉ có `topic`, vẫn
+ * giữ nguyên các tiêu chuẩn chất lượng và định dạng JSON thống nhất.
+ */
+function buildQuestionPrompts({ topic, document, count, difficulty, type, language }) {
+  const hasDocument = Boolean(document);
+  const langLabel =
+    language === "en"
+      ? "tiếng Anh"
+      : "tiếng Việt (giữ nguyên thuật ngữ kỹ thuật tiếng Anh nếu tài liệu dùng như vậy)";
+
+  const groundingSection = hasDocument
+    ? `Nhiệm vụ: sinh câu hỏi ${type === "tu_luan" ? "tự luận" : "trắc nghiệm"} từ TÀI LIỆU được cung cấp.
+
+## Nguyên tắc bám sát (bắt buộc)
+1. CHỈ sử dụng thông tin có trong TÀI LIỆU. Tuyệt đối không dùng kiến thức bên ngoài, không suy đoán, không bịa số liệu, tên riêng, định nghĩa.
+2. Mỗi câu hỏi phải trả lời được hoàn toàn bằng một hoặc vài đoạn cụ thể trong TÀI LIỆU.
+3. Mỗi câu phải có trường "evidence": trích nguyên văn đoạn trong TÀI LIỆU chứng minh đáp án đúng. Không tìm được evidence thì KHÔNG sinh câu đó.
+4. Nếu TÀI LIỆU không đủ thông tin để sinh đủ số câu yêu cầu, hãy sinh ít câu hơn. Không được bịa để đủ số lượng.`
+    : `Nhiệm vụ: sinh câu hỏi ${type === "tu_luan" ? "tự luận" : "trắc nghiệm"} theo CHỦ ĐỀ được cung cấp.`;
+
+  const qualitySection =
+    type === "tu_luan"
+      ? `## Yêu cầu chất lượng câu hỏi
+- Câu hỏi rõ ràng, một ý chính, không mơ hồ.
+- Câu hỏi phải độc lập: không phụ thuộc vào việc người làm bài đã đọc tài liệu (không viết "theo đoạn văn trên", "theo tài liệu").
+- Không hỏi trùng ý giữa các câu; phân bố câu hỏi đều trên các phần nội dung.
+- Độ khó theo yêu cầu:
+  - easy: nhớ lại thông tin trực tiếp
+  - medium: hiểu và diễn giải
+  - hard: so sánh, suy luận, áp dụng`
+      : `## Yêu cầu chất lượng câu hỏi
+- Câu hỏi rõ ràng, một ý duy nhất, không mơ hồ, không có hai đáp án đúng.
+- Không dùng các cụm "tất cả đáp án trên", "không có đáp án nào đúng".
+- Câu hỏi phải độc lập: không phụ thuộc vào việc người làm bài đã đọc tài liệu (không viết "theo đoạn văn trên", "theo tài liệu").
+- Không hỏi trùng ý giữa các câu; phân bố câu hỏi đều trên các phần nội dung.
+- Đáp án sai (distractor) phải hợp lý, cùng dạng và độ dài tương đương đáp án đúng, nhưng chắc chắn sai${hasDocument ? " theo tài liệu" : ""}.
+- Vị trí đáp án đúng phân bố ngẫu nhiên giữa các lựa chọn (0, 1, 2, 3).
+- Độ khó theo yêu cầu:
+  - easy: nhớ lại thông tin trực tiếp
+  - medium: hiểu và diễn giải
+  - hard: so sánh, suy luận, áp dụng${hasDocument ? " trong phạm vi nội dung tài liệu" : ""}`;
+
+  const itemSchema =
+    type === "tu_luan"
+      ? {
+          question: "string",
+          difficulty: "easy | medium | hard",
+          explanation: "Gợi ý đáp án hoặc tiêu chí chấm ngắn gọn",
+          ...(hasDocument ? { evidence: "Trích nguyên văn từ TÀI LIỆU" } : {}),
+        }
+      : {
+          question: "string",
+          options: ["string", "string", "string", "string"],
+          correct_index: 0,
+          correct_index_base: "0",
+          difficulty: "easy | medium | hard",
+          explanation: "Giải thích ngắn vì sao đáp án đúng và vì sao các đáp án còn lại sai",
+          ...(hasDocument ? { evidence: "Trích nguyên văn từ TÀI LIỆU" } : {}),
+        };
+
+  const selfCheckSection = hasDocument
+    ? `## Tự kiểm tra trước khi trả kết quả
+Với mỗi câu, xác nhận: (1) evidence có thật sự nằm trong TÀI LIỆU, (2) chỉ có đúng một đáp án đúng, (3) không có thông tin ngoài tài liệu. Loại bỏ câu nào không đạt.`
+    : `## Tự kiểm tra trước khi trả kết quả
+Với mỗi câu, xác nhận: (1) câu hỏi rõ ràng, không trùng ý, (2) chỉ có đúng một đáp án đúng, (3) correct_index đếm từ 0 khớp với đáp án đúng trong options.`;
+
+  const systemPrompt = `Bạn là chuyên gia thiết kế câu hỏi kiểm tra. ${groundingSection}
+
+${qualitySection}
+
+## Ngôn ngữ
+Viết câu hỏi, đáp án, giải thích bằng ${langLabel}.
+
+## Định dạng đầu ra
+Chỉ trả về JSON hợp lệ, KHÔNG kèm markdown, KHÔNG kèm giải thích bên ngoài JSON.
+- "correct_index" đếm từ 0 (0..3) và luôn đặt "correct_index_base": "0".
+
+${JSON.stringify({ questions: [itemSchema] }, null, 2)}
+
+Nếu không sinh được câu nào, trả về {"questions": []}.
+
+${selfCheckSection}`;
+
+  const parts = [
+    `Hãy sinh tối đa ${count} câu hỏi độ khó "${difficulty}".`,
+  ];
+  if (topic) parts.push(`Chủ đề: ${topic}`);
+  if (hasDocument) parts.push(`TÀI LIỆU:\n"""\n${document}\n"""`);
+
+  return { systemPrompt, userPrompt: parts.join("\n\n") };
+}
+
+/**
+ * Parse chuỗi JSON trả về từ AI thành mảng câu hỏi.
+ * Hỗ trợ cả định dạng chuẩn `{"questions": [...]}` lẫn object đơn lẻ hoặc mảng trực tiếp.
+ */
+function parseAiQuestions(text) {
+  let raw = String(text ?? "").trim();
+  if (raw.startsWith("```")) {
+    raw = raw.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+  }
+
+  const parsed = JSON.parse(raw);
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && Array.isArray(parsed.questions)) return parsed.questions;
+  if (parsed && typeof parsed === "object" && typeof parsed.question === "string") {
+    return [parsed];
+  }
+  return null;
+}
+
+/**
+ * Kiểm tra cấu trúc 1 câu trắc nghiệm và quy đổi `correct_index` về 0-based.
+ *
+ * Bảo đảm tương thích cả mô hình đếm từ 0 lẫn mô hình đếm từ 1; chỉ gắn
+ * `canh_bao` khi giá trị nằm trong khoảng chồng lấn 1..3 và không có
+ * `correct_index_base`.
+ */
+function validateAndNormalizeMcq(q) {
+  if (!q || !q.question || typeof q.question !== "string") {
+    return { error: "Câu hỏi không hợp lệ" };
+  }
+  if (!Array.isArray(q.options) || q.options.length !== 4) {
+    return { error: "Options phải là mảng có đúng 4 phần tử" };
+  }
+  if (
+    typeof q.correct_index !== "number" ||
+    !Number.isInteger(q.correct_index) ||
+    q.correct_index < 0 ||
+    q.correct_index > 4
+  ) {
+    return { error: "correct_index phải là số nguyên trong khoảng 0..4" };
+  }
+
+  const declared0Based = q.correct_index_base === "0" || q.correct_index_base === 0;
+  const declared1Based = q.correct_index_base === "1" || q.correct_index_base === 1;
+
+  let zeroBased;
+  let uncertain = false;
+
+  if (declared0Based) {
+    zeroBased = q.correct_index;
+  } else if (declared1Based) {
+    zeroBased = q.correct_index - 1;
+  } else if (q.correct_index === 0) {
+    zeroBased = 0;
+  } else if (q.correct_index === 4) {
+    zeroBased = 3;
+  } else {
+    zeroBased = q.correct_index - 1;
+    uncertain = true;
+  }
+
+  if (zeroBased < 0 || zeroBased > 3) {
+    return { error: "correct_index nằm ngoài khoảng hợp lệ sau khi quy đổi" };
+  }
+
+  return { zeroBased, uncertain };
+}
+
 const createQuestionFromAi = async (req, res) => {
   const {
     quiz_id,
     topic,
+    document,
+    content,
     number = 3,
     difficulty,
     type = "trac_nghiem",
     language = "vi",
   } = req.body;
 
-  if (!quiz_id || !topic) {
+  const cleanTopic = typeof topic === "string" ? topic.trim() : "";
+  const cleanDocument =
+    typeof document === "string"
+      ? document.trim()
+      : typeof content === "string"
+        ? content.trim()
+        : "";
+
+  if (!quiz_id || (!cleanTopic && !cleanDocument)) {
     return res.status(400).json({ error: "Thiếu quiz_id hoặc topic" });
   }
 
@@ -26,29 +203,21 @@ const createQuestionFromAi = async (req, res) => {
   const uid = resolveActorUid(req, res, req.body.uid);
   if (!uid) return;
 
-  const allowedDifficulties = ["easy", "medium", "hard"];
-  if (!allowedDifficulties.includes(difficulty)) {
+  if (!ALLOWED_DIFFICULTIES.includes(difficulty)) {
     return res.status(400).json({
       error: "Giá trị difficulty không hợp lệ. Chỉ chấp nhận: easy, medium, hard",
     });
   }
 
-  // `number` được dùng trực tiếp làm độ dài mảng gọi OpenAI song song, nên phải
-  // chặn ở đây: một số lớn (vd 1e6) sẽ tạo hàng trăm nghìn request đồng thời và
-  // làm cạn heap của tiến trình Node (server sập OOM).
-  const MAX_AI_QUESTIONS = 20;
   const count = Number(number);
   if (!Number.isInteger(count) || count < 1 || count > MAX_AI_QUESTIONS) {
     return res.status(400).json({
       error: `Số lượng câu hỏi không hợp lệ. Chỉ chấp nhận số nguyên từ 1 đến ${MAX_AI_QUESTIONS}`,
     });
   }
-  const difficultyMap = { easy: "dễ", medium: "trung bình", hard: "khó" };
-  const difficultyText = difficultyMap[difficulty];
 
   try {
     // Thiếu cấu hình AI là chuyện của môi trường, không phải lỗi người gọi.
-    // Trả 503 kèm tên biến còn thiếu để người vận hành biết cần điền gì.
     if (!isAiConfigured()) {
       return res.status(503).json({ error: notConfiguredMessage() });
     }
@@ -60,8 +229,7 @@ const createQuestionFromAi = async (req, res) => {
       return res.status(403).json({ error: "Bạn không có quyền tạo câu hỏi AI" });
     }
 
-    // Kiểm tra quiz + quyền sở hữu. Mentor chỉ được sinh câu hỏi cho quiz do
-    // chính mình tạo (xem src/utils/access.js).
+    // Kiểm tra quiz + quyền sở hữu.
     const access = await canManageQuiz(quiz_id, req.user);
     if (!access.ok) {
       return res.status(access.status).json({ error: access.error });
@@ -74,137 +242,61 @@ const createQuestionFromAi = async (req, res) => {
       });
     }
 
-    // Tạo prompt cho 1 câu hỏi.
-    //
-    // `correct_index_base` được yêu cầu kèm để mô hình TỰ KHAI thứ tự đáp án
-    // đúng đếm từ 0 hay từ 1. Đây là cách duy nhất chắc chắn: nhìn vào dữ liệu
-    // trả về không phân biệt được (đáp án ở vị trí thứ hai có thể là 1 theo
-    // cách đếm từ 0, hoặc 2 theo cách đếm từ 1). Mô hình tự nói ra thì không
-    // phải đoán.
-    const singlePrompt = (topic, difficulty) => `
-Bạn là một chuyên gia giáo dục. Hãy tạo **một câu hỏi trắc nghiệm độc đáo** liên quan đến chủ đề "${topic}".
+    const { systemPrompt, userPrompt } = buildQuestionPrompts({
+      topic: cleanTopic,
+      document: cleanDocument,
+      count,
+      difficulty,
+      type,
+      language,
+    });
 
-Yêu cầu:
-- **Độ khó**: ${difficulty}
-- **Ngôn ngữ**: Tiếng Việt
-- **Hình thức**: 4 lựa chọn, 1 đáp án đúng
+    // Sinh toàn bộ danh sách câu hỏi trong 1 lần gọi để tránh trùng ý và phân bố đều nội dung.
+    const maxTokens = Math.min(4096, Math.max(1200, count * 350));
+    const aiText = await askAi({
+      systemPrompt,
+      prompt: userPrompt,
+      temperature: cleanDocument ? 0.3 : 0.7,
+      maxTokens,
+    });
 
-Định dạng trả về (chỉ JSON, không kèm giải thích, không bọc trong markdown):
-{
-  "question": "...",
-  "options": ["...", "...", "...", "..."],
-  "correct_index": 0,
-  "correct_index_base": "0"
-}
-
-Quan trọng: ghi vào "correct_index_base" xem bạn đang đếm vị trí đáp án đúng
-từ 0 hay từ 1 ("0" = lựa chọn đầu tiên là 0, "1" = lựa chọn đầu tiên là 1),
-sao cho khớp với giá trị "correct_index" bạn trả về.
-`;
-
-    // Gửi nhiều request song song
-    const aiTexts = await Promise.all(
-      Array.from({ length: count }).map(() =>
-        askAi({ prompt: singlePrompt(topic, difficultyText), temperature: 0.7, maxTokens: 700 })
-      )
-    );
-
-    // Parse kết quả
-    let questions = [];
-    for (const text of aiTexts) {
-      let raw = String(text ?? "").trim();
-      if (raw.startsWith("```")) {
-        raw = raw.replace(/```json|```/g, "").trim();
-      }
-      try {
-        const q = JSON.parse(raw);
-        questions.push(q);
-      } catch (err) {
-        console.error("Lỗi parse JSON:", raw);
-        return res.status(500).json({ error: "AI trả về không đúng định dạng JSON", raw });
-      }
+    let questions;
+    try {
+      questions = parseAiQuestions(aiText);
+    } catch (err) {
+      console.error("Lỗi parse JSON:", aiText);
+      return res.status(500).json({ error: "AI trả về không đúng định dạng JSON", raw: aiText });
     }
 
-    if (!Array.isArray(questions) || questions.length === 0) {
-      return res.status(400).json({ error: "AI trả về không phải mảng câu hỏi hoặc mảng rỗng" });
+    if (!Array.isArray(questions)) {
+      return res.status(400).json({ error: "AI trả về không phải danh sách câu hỏi hợp lệ" });
     }
 
-    // Validate và quy đổi correct_index về 0-based để lưu.
-    //
-    // ⚠️ Mỗi mô hình AI có thể đánh số đáp án theo cách khác nhau — có mô hình
-    // đếm từ 0, có mô hình đếm từ 1. Trước đây mã LUÔN trừ đi 1, giả định mọi
-    // mô hình đều 1-based. Với mô hình trả 0-based thì đáp án đúng bị lưu lệch
-    // một bậc, và cả câu hỏi lẫn bài chấm đều sai trong khi API vẫn báo thành
-    // công (không có gì báo lỗi).
-    //
-    // Cách xử lý ở đây không phụ thuộc mô hình: prompt yêu cầu 4 lựa chọn nên
-    // giá trị 0..3 chỉ có một cách hiểu (0-based), còn 1..4 chỉ có một cách hiểu
-    // (1-based). Chỉ khi giá trị nằm trong khoảng chồng lấn 1..3 mới phải xét:
-    //  - mô hình tự khai quy ước (trường correct_index_base) thì theo lời khai;
-    //  - nếu không khai, mặc định hiểu là 1-based như hành vi cũ, nhưng trả kèm
-    //    trường `canh_bao` để người tạo biết cần soát lại đáp án.
-    //
-    // Cách này không đọc được ý định của mô hình thay người dùng; nó chỉ bảo đảm
-    // giá trị lưu xuống luôn nằm trong khoảng hợp lệ, và nói rõ khi không chắc.
+    if (questions.length === 0) {
+      return res.status(200).json({
+        message: "Tài liệu không đủ thông tin để sinh câu hỏi phù hợp",
+        topic: cleanTopic || undefined,
+        questions: [],
+      });
+    }
+
     if (type === "trac_nghiem") {
       for (const q of questions) {
-        if (!q.question || typeof q.question !== "string") {
+        const check = validateAndNormalizeMcq(q);
+        if (check.error) {
+          return res.status(400).json({ error: check.error, question: q });
+        }
+        q._zeroBasedIndex = check.zeroBased;
+        q._indexUncertain = check.uncertain;
+      }
+    } else {
+      for (const q of questions) {
+        if (!q || !q.question || typeof q.question !== "string") {
           return res.status(400).json({ error: "Câu hỏi không hợp lệ", question: q });
         }
-        if (!Array.isArray(q.options) || q.options.length !== 4) {
-          return res.status(400).json({ error: "Options phải là mảng có đúng 4 phần tử", question: q });
-        }
-        if (
-          typeof q.correct_index !== "number" ||
-          !Number.isInteger(q.correct_index) ||
-          q.correct_index < 0 ||
-          q.correct_index > 4
-        ) {
-          return res.status(400).json({
-            error: "correct_index phải là số nguyên trong khoảng 0..4",
-            question: q,
-          });
-        }
-
-        const declared0Based = q.correct_index_base === "0";
-        const declared1Based = q.correct_index_base === "1";
-
-        let zeroBased;
-        let uncertain = false;
-
-        if (declared0Based) {
-          zeroBased = q.correct_index;
-        } else if (declared1Based) {
-          zeroBased = q.correct_index - 1;
-        } else if (q.correct_index === 0) {
-          // Chỉ 0-based mới sinh ra giá trị 0.
-          zeroBased = 0;
-        } else if (q.correct_index === 4) {
-          // Chỉ 1-based mới sinh ra giá trị 4 (với 4 lựa chọn).
-          zeroBased = 3;
-        } else {
-          // Khoảng chồng lấn 1..3: không phân biệt được từ dữ liệu trả về.
-          zeroBased = q.correct_index - 1;
-          uncertain = true;
-        }
-
-        if (zeroBased < 0 || zeroBased > 3) {
-          return res.status(400).json({
-            error: "correct_index nằm ngoài khoảng hợp lệ sau khi quy đổi",
-            question: q,
-          });
-        }
-
-        q._zeroBasedIndex = zeroBased;
-        q._indexUncertain = uncertain;
       }
     }
 
-    // Lưu vào DB trong 1 batch: nếu 1 câu lỗi thì không để lại dữ liệu rác.
-    //
-    // `pool` trong src/config/db.config.js LUÔN có `batch` (D1 dùng batch gốc,
-    // PostgreSQL tự mở transaction), nên nhánh `pool.connect()` trước đây là
-    // dead code — và trên D1 nó còn ném lỗi ngay vì không hỗ trợ connect().
     const inserts = questions.map((q) => ({
       text: `INSERT INTO quiz_questions (quiz_id, question, options, correct_index, created_at)
             VALUES ($1, $2, $3, $4, NOW())
@@ -218,7 +310,7 @@ sao cho khớp với giá trị "correct_index" bạn trả về.
     }));
     const insertedRows = await pool.batch(inserts);
     const savedQuestions = questions.map((q, index) => {
-      const { _zeroBasedIndex, _indexUncertain, ...publicQuestion } = q;
+      const { _zeroBasedIndex, _indexUncertain, correct_index_base, ...publicQuestion } = q;
       const result = insertedRows[index];
       const rows = result?.rows || result?.results || [];
       return {
@@ -237,15 +329,12 @@ sao cho khớp với giá trị "correct_index" bạn trả về.
 
     res.status(201).json({
       message: `✅ Đã tạo thành công ${questions.length} câu hỏi từ AI`,
-      topic,
+      topic: cleanTopic || undefined,
       questions: savedQuestions,
     });
   } catch (err) {
     console.error("Lỗi tạo câu hỏi từ AI:", err);
 
-    // Dịch vụ AI bên ngoài hỏng/hết credit/hết hạn mức là lỗi phía upstream,
-    // không phải lỗi của API này -> trả 503 để client biết là tạm thời,
-    // thay vì 500 khiến người dùng tưởng server mình hỏng.
     const upstreamStatus = err?.status || err?.response?.status;
     if (upstreamStatus === 429) {
       return res.status(503).json({

@@ -20,6 +20,10 @@ for (const key of [
   "AI_MODEL",
   "YOUTUBE_API_KEY",
   "FIREBASE_SERVICE_ACCOUNT_JSON",
+  "CDN_BASE_URL",
+  "CLOUDINARY_CLOUD_NAME",
+  "CLOUDINARY_API_KEY",
+  "CLOUDINARY_API_SECRET",
 ]) {
   if (env[key] !== undefined) process.env[key] = String(env[key]);
 }

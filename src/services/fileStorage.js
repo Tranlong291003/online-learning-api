@@ -17,8 +17,67 @@ const crypto = require("crypto");
 const multer = require("multer");
 const { pool } = require("../config/db.config");
 
-/** Tiền tố công khai của mọi file upload. */
+/** Tiền tố công khai của mọi file upload khi lưu trong CSDL. */
 const PUBLIC_PREFIX = "/uploads/";
+
+/**
+ * Tuỳ chọn CDN ngoài (Cloudinary). Khi cấu hình đủ 3 biến môi trường dưới đây,
+ * file upload sẽ được đẩy thẳng lên Cloudinary CDN và trả về link `https://res.cloudinary.com/...`.
+ * Nếu chưa cấu hình, file lưu vào bảng `uploaded_files` (D1/PostgreSQL) và phục vụ qua `/uploads/*`.
+ */
+function getCloudinaryConfig() {
+  const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || "").trim();
+  const apiKey = (process.env.CLOUDINARY_API_KEY || "").trim();
+  const apiSecret = (process.env.CLOUDINARY_API_SECRET || "").trim();
+  if (!cloudName || !apiKey || !apiSecret) return null;
+  return { cloudName, apiKey, apiSecret };
+}
+
+function getCdnBaseUrl() {
+  return (process.env.CDN_BASE_URL || "").trim().replace(/\/+$/, "");
+}
+
+function toInternalPublicPath(urlOrPath) {
+  if (!urlOrPath || typeof urlOrPath !== "string") return null;
+  if (urlOrPath.startsWith(PUBLIC_PREFIX)) return urlOrPath;
+  const idx = urlOrPath.indexOf(PUBLIC_PREFIX);
+  if (idx !== -1 && /^https?:\/\//i.test(urlOrPath)) {
+    return urlOrPath.slice(idx);
+  }
+  return null;
+}
+
+async function uploadToCloudinary({ buffer, mimeType, originalName, dir, publicId }) {
+  const cfg = getCloudinaryConfig();
+  if (!cfg) return null;
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const folder = `online-learning-api/${dir}`;
+  const paramsToSign = `folder=${folder}&public_id=${publicId}&timestamp=${timestamp}${cfg.apiSecret}`;
+  const signature = crypto.createHash("sha1").update(paramsToSign).digest("hex");
+
+  const form = new FormData();
+  const blob = new Blob([buffer], { type: mimeType || "application/octet-stream" });
+  form.append("file", blob, originalName || `${publicId}`);
+  form.append("api_key", cfg.apiKey);
+  form.append("timestamp", String(timestamp));
+  form.append("folder", folder);
+  form.append("public_id", publicId);
+  form.append("signature", signature);
+
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/auto/upload`, {
+    method: "POST",
+    body: form,
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Cloudinary upload failed (${res.status}): ${errText}`);
+  }
+
+  const data = await res.json();
+  return data.secure_url || data.url;
+}
 
 /**
  * Giới hạn kích thước file.
@@ -185,7 +244,7 @@ async function putFile({ publicPath, buffer, mimeType, originalName, ownerUid })
  * @param {(string|null|undefined)[]} publicPaths
  */
 async function deleteFiles(publicPaths) {
-  const paths = [...new Set(publicPaths.filter(Boolean))];
+  const paths = [...new Set(publicPaths.map(toInternalPublicPath).filter(Boolean))];
   if (paths.length === 0) return 0;
 
   try {
@@ -283,14 +342,29 @@ function persistFiles() {
           throw new UploadRejectedError(rejectMessage(dir));
         }
 
-        const publicPath = `${PUBLIC_PREFIX}${dir}/${makeStoredName(file.originalname)}`;
-        await putFile({
-          publicPath,
-          buffer: file.buffer,
-          mimeType: file.mimetype,
-          originalName: file.originalname,
-          ownerUid,
-        });
+        const storedName = makeStoredName(file.originalname);
+        const internalPath = `${PUBLIC_PREFIX}${dir}/${storedName}`;
+
+        let publicPath;
+        if (getCloudinaryConfig()) {
+          publicPath = await uploadToCloudinary({
+            buffer: file.buffer,
+            mimeType: file.mimetype,
+            originalName: file.originalname,
+            dir,
+            publicId: path.basename(storedName, ext),
+          });
+        } else {
+          await putFile({
+            publicPath: internalPath,
+            buffer: file.buffer,
+            mimeType: file.mimetype,
+            originalName: file.originalname,
+            ownerUid,
+          });
+          const cdnBase = getCdnBaseUrl();
+          publicPath = cdnBase ? `${cdnBase}${internalPath}` : internalPath;
+        }
         writtenPaths.push(publicPath);
 
         // Controller đọc `publicPath`; `filename` giữ lại cho code cũ.

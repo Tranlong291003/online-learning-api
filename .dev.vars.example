@@ -1,3 +1,14 @@
 JWT_SECRET=replace-with-a-random-secret-at-least-32-characters
 JWT_ISSUER=online-learning-api
 JWT_AUDIENCE=online-learning-client
+
+# DeepSeek AI (sinh câu hỏi & giải thích đáp án)
+AI_BASE_URL=https://api.deepseek.com/v1
+AI_API_KEY=sk-your-deepseek-api-key
+AI_MODEL=deepseek-flash
+
+# Tuỳ chọn Cloudinary CDN (nếu không đặt sẽ lưu trong D1 uploaded_files)
+# CLOUDINARY_CLOUD_NAME=
+# CLOUDINARY_API_KEY=
+# CLOUDINARY_API_SECRET=
+# CDN_BASE_URL=https://lms.tranlong291003.workers.dev

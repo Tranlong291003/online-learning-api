@@ -352,13 +352,14 @@ const REQUEST_BODIES = {
   "POST /api/questions/createbyai": json(
     {
       quiz_id: t.idOrStr("ID bài kiểm tra (phải thuộc quyền bạn)", 131),
-      topic: t.s("Chủ đề để AI sinh câu hỏi", "HTML ngữ nghĩa và Box Model"),
+      topic: t.s("Chủ đề để AI sinh câu hỏi (bắt buộc nếu không gửi document)", "HTML ngữ nghĩa và Box Model"),
+      document: t.s("Tài liệu nguồn để AI bám sát sinh câu hỏi và trích dẫn evidence (tuỳ chọn)", ""),
       number: t.n("Số câu hỏi cần sinh (1–20)", 3),
       difficulty: t.s("Độ khó: easy, medium hoặc hard", "medium"),
       type: t.s("Loại câu hỏi: trac_nghiem hoặc tu_luan", "trac_nghiem"),
       language: t.s("Ngôn ngữ câu hỏi", "vi"),
     },
-    ["quiz_id", "topic", "difficulty"],
+    ["quiz_id", "difficulty"],
     { quiz_id: 131, topic: "HTML ngữ nghĩa", number: 3, difficulty: "medium", type: "trac_nghiem", language: "vi" }
   ),
 

@@ -11,8 +11,8 @@ const { askAi, isAiConfigured } = require("../../config/ai.config");
  */
 const EXPLANATION_CONCURRENCY = 5;
 const MAX_CONCURRENT_REQUESTS = 20;
-/** Ngân sách thời gian cho một lời giải. Quá hạn thì dùng lời giải mặc định. */
-const REQUEST_TIMEOUT = 3000;
+/** Ngân sách thời gian cho một lời giải (10s cho DeepSeek/cloud API). Quá hạn thì dùng lời giải mặc định. */
+const REQUEST_TIMEOUT = 10000;
 const DEFAULT_EXPLANATION = "Đáp án đúng vì tuân thủ nội dung bài học.";
 
 /**
