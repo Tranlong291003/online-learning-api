@@ -1,5 +1,5 @@
 /**
- * E2E đường GHI trên server THẬT + DB Supabase THẬT.
+ * E2E đường GHI trên server THẬT + PostgreSQL THẬT.
  * Tạo dữ liệu tạm có tiền tố "LIVE-E2E" rồi dọn sạch theo thứ tự an toàn với FK.
  *
  * Mục tiêu: bắt các lỗi mà 221 test mock không thể thấy (tên cột, kiểu dữ liệu, enum).

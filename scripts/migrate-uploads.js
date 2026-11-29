@@ -31,14 +31,13 @@ function createPool() {
   const useSsl = process.env.DB_SSL === "true";
   const databaseUrl = (process.env.DATABASE_URL || "").trim();
 
-  // Bắt lỗi "quên điền mật khẩu" trước khi thử kết nối. Nếu để nguyên, Supabase
-  // trả về lỗi DNS khó hiểu (tenant/user not found) khiến khó đoán nguyên nhân.
+  // Bắt lỗi "quên điền mật khẩu" trước khi thử kết nối để báo cấu hình thiếu rõ ràng.
   if (databaseUrl) {
     const found = PLACEHOLDERS.find((p) => databaseUrl.includes(p));
     if (found) {
       throw new Error(
         `DATABASE_URL vẫn còn giá trị mẫu "${found}". Mở file .env và thay bằng ` +
-          "chuỗi kết nối thật (Supabase → Project Settings → Database → Connection string → URI)."
+          "chuỗi kết nối PostgreSQL hợp lệ trong .env."
       );
     }
     return new Pool({

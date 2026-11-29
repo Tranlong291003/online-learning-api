@@ -1,4 +1,4 @@
--- Schema D1 đối chiếu từ cấu trúc Supabase ngày 24-11-2026.
+-- Schema D1 cho Cloudflare Workers.
 -- Chỉ dùng khi đã hoàn tất chuyển code và kiểm thử dữ liệu.
 PRAGMA foreign_keys = ON;
 

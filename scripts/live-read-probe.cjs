@@ -1,5 +1,5 @@
 /**
- * Probe từng endpoint đọc trên server THẬT (cổng 4001) + DB Supabase THẬT.
+ * Probe từng endpoint đọc trên server THẬT (cổng 4001) + PostgreSQL THẬT.
  * Chỉ GET/POST đọc dữ liệu, không tạo/xóa gì (trừ POST /api/app-stats vốn chỉ đọc).
  */
 require("dotenv").config();
