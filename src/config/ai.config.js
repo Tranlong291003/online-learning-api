@@ -78,7 +78,7 @@ function getAiClient(options = {}) {
  * @param {AbortSignal} [params.signal]
  * @returns {Promise<string|null>} Nội dung trả về, hoặc null nếu chưa cấu hình.
  */
-async function askAi({ prompt, systemPrompt, temperature = 0.7, maxTokens = 700, timeout, signal }) {
+async function askAi({ prompt, systemPrompt, temperature = 0.7, maxTokens = 700, timeout, signal, returnMetadata = false }) {
   const client = getAiClient(timeout ? { timeout, maxRetries: 0 } : {});
   if (!client) return null;
 
@@ -100,7 +100,9 @@ async function askAi({ prompt, systemPrompt, temperature = 0.7, maxTokens = 700,
     signal ? { signal } : undefined
   );
 
-  return response.choices?.[0]?.message?.content ?? "";
+  const choice = response.choices?.[0];
+  const content = choice?.message?.content ?? "";
+  return returnMetadata ? { content, finishReason: choice?.finish_reason ?? null, completionTokens: response.usage?.completion_tokens ?? null } : content;
 }
 
 module.exports = {
