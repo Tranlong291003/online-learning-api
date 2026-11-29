@@ -252,7 +252,7 @@ const createQuestionFromAi = async (req, res) => {
     });
 
     // Sinh toàn bộ danh sách câu hỏi trong 1 lần gọi để tránh trùng ý và phân bố đều nội dung.
-    const maxTokens = Math.min(4096, Math.max(1200, count * 350));
+    const maxTokens = Math.min(8192, Math.max(2000, count * 550));
     const aiText = await askAi({
       systemPrompt,
       prompt: userPrompt,
